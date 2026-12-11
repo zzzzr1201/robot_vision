@@ -1,0 +1,28 @@
+# ruff：本仓库的 Python 静态检查口径
+# 运行：ruff check pc tools        （VSCode 装 Ruff 插件后保存自动提示）
+#
+# 只选"能抓真 bug"的规则族，全量 0 条；想更严可以逐步放开
+#   UP（旧写法）、SIM（可简化）、S（安全）、BLE（异常宽度）—— 见 docs/02_代码规范.md。
+target-version = "py312"
+line-length = 120
+
+[lint]
+select = [
+    "E4",   # 导入相关（重复导入、通配符导入）
+    "E7",   # 语句层（未定义名等旧式检查）
+    "E9",   # 运行时错误（语法/缩进）
+    "F",    # pyflakes：未定义名、未使用导入、无效转义
+    "B",    # bugbear：闭包捕获循环变量、可变默认参数、没绑 from 的 raise
+    "ISC",  # 隐式字符串拼接（少写逗号会静默拼成一个元素）
+]
+
+ignore = [
+    "E402",  # 允许 sys.path.insert 之后再 import（pc/*.py 故意这么写）
+    "B905",  # zip 未加 strict：大量配对代码依赖旧行为，暂不改
+    "E702",  # 允许一行多条语句（表格拼装里用），仅影响美观
+    "E731",  # 允许 lambda 赋值（局部小函数），仅影响美观
+]
+
+[lint.per-file-ignores]
+# 一次性补丁脚本：直接操作 .ino 文本，写法特殊
+"pc/_patch_*.py" = ["E501"]

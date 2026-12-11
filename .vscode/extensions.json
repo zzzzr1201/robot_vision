@@ -1,0 +1,15 @@
+{
+    // 建议安装（不装也能读代码，但装了才是"零报错 + 能跑"的完整体验）
+    "recommendations": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-python.debugpy",
+        "ms-vscode.cpptools",
+        "charliermarsh.ruff",
+        "editorconfig.editorconfig",
+        "mhutchie.git-graph"
+    ],
+    "unwantedRecommendations": [
+        "platformio.platformio-ide"
+    ]
+}

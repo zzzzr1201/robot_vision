@@ -1,0 +1,8 @@
+# 开发期静态检查工具（不参与运行，装到任意 Python 3.12 即可）
+#   python -m pip install -r requirements-dev.txt
+#
+# 运行时依赖见 requirements_frozen.txt（143 个包，含 torch+cu126 / ultralytics，约 3 GB）。
+# 只在笔记本上跑推理/训练时才需要装它；只读代码、改固件不用装。
+pyflakes==3.4.0
+ruff==0.17.7
+pyright==1.1.414

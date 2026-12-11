@@ -1,0 +1,144 @@
+# =====================================================================
+# requirements_frozen.txt —— 环境冻结（**当前机器上的真实版本**，不是估的）
+#
+# 怎么生成的（别手改成"以为对"的版本号）：
+#     D:\robot_vision> .\.venv\Scripts\python.exe -m pip freeze
+#   生成时间：2026-11-24 02:46:59
+#   解释器  ：D:\robot_vision\.venv\Scripts\python.exe
+#   Python  ：3.12.10
+#
+# ---------------------------------------------------------------------
+# 关键约束（**不许升级/降级**，理由都在 docs\板端推理接入记录.md 和
+# docs\进度与下一步.md 里，这里是摘要）
+# ---------------------------------------------------------------------
+#
+# 1) torch == 2.7.1+cu126
+#    必须是 2.7.1+cu126 这个 **CUDA 12.6 轮子**，原因有三条：
+#      a. 本机显卡是 MX250（sm_61，2 GB）。2.7.1+cu126 是这个组合上唯一
+#         实测能跑通"训练 → val → 导出 onnx → onnx2tf → 全整数量化"整条
+#         链路的版本（docs\进度与下一步.md 第 1、8 节）。
+#      b. 换 torch 版本就要换 CUDA 轮子（cu118/cu121/cu128 ...），而
+#         onnx2tf / tf2onnx / ai-edge-litert 这条导出链对 numpy/protobuf
+#         的版本也很敏感，一次升级会连带把导出链搞坏 —— 板端模型是整条
+#         链路的最终产物，它坏了要重新训练 + 重新扫 arena。
+#      c. ultralytics 8.4.82 的依赖是按这个 torch 装的；单独升 torch 会
+#         出现"pip 解依赖把 ultralytics 一起动掉"的连带效应。
+#    ★ torch 和 torchvision 是配套的：
+#      torch==2.7.1+cu126  ⇔  torchvision==0.22.1+cu126
+#
+# 2) ultralytics == 8.4.82
+#    **8.4.83 及以后的版本在 Windows 上禁止导出 tflite**（在
+#    ultralytics/utils/export/tensorflow.py 那条路径上直接报错/改了产物命名）。
+#    板端模型（weights\zone2_int8_tflm*.tflite）全靠这一步导出，所以这个版本
+#    是硬门槛，**只能 8.4.82**。
+#
+# 3) tensorflow == 2.21.0 / tf_keras == 2.21.0 /
+#    onnx2tf == 1.28.8 / ai-edge-litert == 2.4.0
+#    这四个是"全整数量化"那段用的。onnx2tf 1.28.8 这条线实测能产出
+#    *_full_integer_quant.tflite；换版本经常变成只产出 dynamic_range_quant
+#    （= int8 权重 + float 激活 = TFLM 直接拒收，见板端文档第 2.1 节）。
+#
+# 4) numpy == 2.5.5
+#    numpy 2.x 是这套包一起装出来的结果；不要单独降回 1.x（tensorflow 2.21 和
+#    opencv 5.x 的轮子都是按 2.x 编的）。
+#
+# 5) pyserial == 3.5
+#    pc\export_evidence.py / pc\replay_evidence.py 要用。
+#    ★ 本轮 **没有安装任何新包**（pyserial 本来就在环境里）；这一行的作用是
+#      将来重建环境时把它一起装回来。
+#
+# ---------------------------------------------------------------------
+# 怎么复现（顺序不能乱，细节见 docs\进度与下一步.md 末尾「环境复现」一节）
+# ---------------------------------------------------------------------
+#     py -3.12 -m venv D:\robot_vision\.venv
+#     .\.venv\Scripts\python.exe -m pip install -U pip
+#     # 先钉死两个硬约束，再装其余（避免 pip 解依赖时把 ultralytics 拉高）：
+#     .\.venv\Scripts\python.exe -m pip install "ultralytics==8.4.82"
+#     .\.venv\Scripts\python.exe -m pip install "torch==2.7.1+cu126" ^
+#         "torchvision==0.22.1+cu126" --index-url https://download.pytorch.org/whl/cu126
+#     # 其余全按本清单钉死（+cu126 的轮子只在 pytorch 的 index 上，所以要给 extra-index）
+#     .\.venv\Scripts\python.exe -m pip install -r requirements_frozen.txt ^
+#         --extra-index-url https://download.pytorch.org/whl/cu126
+#
+# 装完自检（会逐项打"通过/不通过"）：
+#     powershell -ExecutionPolicy Bypass -File tools\env_check.ps1
+# =====================================================================
+
+absl-py==2.5.1
+ai-edge-litert==2.4.0
+anyio==4.16.0
+astunparse==1.6.3
+backports.strenum==1.2.8
+certifi==2026.11.20
+charset-normalizer==3.5.3
+colorama==0.4.6
+contourpy==1.4.0
+cycler==0.12.1
+filelock==4.3.0
+flatbuffers==25.12.19
+fonttools==4.68.0
+fsspec==2026.9.0
+gast==0.7.0
+google-pasta==0.2.0
+grpcio==1.85.3
+h11==0.16.0
+h5py==3.14.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.20
+Jinja2==3.1.6
+keras==3.15.1
+kiwisolver==1.5.1
+libclang==18.1.1
+markdown-it-py==4.3.0
+MarkupSafe==3.0.4
+matplotlib==3.11.2
+mdurl==0.1.2
+ml_dtypes==0.7.0
+mpmath==1.3.0
+namex==0.1.0
+networkx==3.7
+numpy==2.5.5
+nvidia-ml-py==13.615.71
+onnx==1.23.2
+onnx2tf==1.28.8
+onnx_graphsurgeon==0.6.1
+onnxruntime==1.32.0
+onnxruntime_extensions==0.15.0
+onnxsim==0.8.1
+onnxslim==0.1.99
+opencv-python==5.1.0.95
+opt_einsum==3.4.0
+optree==0.20.0
+packaging==26.3
+pillow==13.0.0
+polars==2.1.0
+polars-runtime-32==2.1.0
+protobuf==7.36.2
+psutil==7.2.2
+Pygments==2.21.0
+pyparsing==3.3.3
+pyserial==3.5
+python-dateutil==4.0.0
+PyYAML==6.0.4
+requests==2.34.2
+rich==15.0.0
+setuptools==84.2.1
+six==1.17.0
+sng4onnx==2.0.1
+sympy==1.14.0
+tensorflow==2.21.0
+termcolor==3.3.0
+tf2onnx==1.17.0
+tf_keras==2.21.0
+torch==2.7.1+cu126
+torchvision==0.22.1+cu126
+tqdm==4.70.1
+typing_extensions==4.16.0
+tzdata==2026.6
+ultralytics==8.4.82
+ultralytics-platform==0.1.121
+ultralytics-thop==2.2.5
+urllib3==2.8.0
+wheel==0.48.0
+wrapt==2.5.2
