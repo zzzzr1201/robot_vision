@@ -1,0 +1,20 @@
+{
+  "tag": "smoke",
+  "data": "D:\\robot_vision\\dataset\\zone2\\data.yaml",
+  "imgsz": 320,
+  "epochs": 3,
+  "batch": 8,
+  "device": "0",
+  "train_minutes": 7.6,
+  "mAP50": 0.995,
+  "mAP50_95": 0.9897969553159497,
+  "precision": 0.9996336346894856,
+  "recall": 1.0,
+  "per_class_mAP50": [
+    0.995,
+    0.995
+  ],
+  "timestamp": "2026-11-23 21:17:02",
+  "tflite": "D:\\robot_vision\\weights\\zone2_int8.tflite",
+  "tflite_mb": 2.72
+}
