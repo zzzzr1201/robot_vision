@@ -1,0 +1,38 @@
+# ---- 编译产物 ----
+# 每个 sketch 一个 build_<sketch>/（里面是 _build 中间文件 + _tmp + 产物），统一忽略
+esp32/build_*/
+esp32/_verify_*/
+esp32/_verify_syntax/
+*.bin
+*.elf
+*.map
+
+# ---- 大体积生成文件：模型数组 15 MB，可用 export 脚本重新生成 ----
+esp32/zone2_nav/zone2_model_data.cpp
+
+# ---- 运行与证据产物：按次产生，二进制/日志不入库 ----
+runs/
+
+# ---- Python ----
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# ---- 其它临时 ----
+*.tmp
+*.bak
+~$*
+
+# ---- 例外：快照里的固件二进制要保留，用于回滚烧录 ----
+!snapshots/**/*.bin
+
+# ---- 训练权重 / 数据集 / 中间数组：体积大且可由脚本重建，不入库 ----
+*.pt
+*.onnx
+*.pth
+*.npy
+*.npz
+yolo_debt/
+pose_lib/
+datasets/

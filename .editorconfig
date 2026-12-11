@@ -1,0 +1,28 @@
+# 统一编辑器行为（VSCode / Arduino IDE / Keil 都认这一套）
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = false
+indent_style = space
+indent_size = 2
+
+[*.py]
+indent_size = 4
+max_line_length = 120
+
+[*.{md,json,yaml,yml,txt,csv}]
+indent_size = 2
+
+[*.ino]
+indent_size = 2
+
+[*.ps1]
+# Windows PowerShell 5.1 要求 UTF-8 with BOM，换行保持 CRLF
+end_of_line = crlf
+charset = utf-8-bom
+
+[*.{bat,cmd}]
+end_of_line = crlf
