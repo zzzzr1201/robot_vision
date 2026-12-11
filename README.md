@@ -1,6 +1,6 @@
 # robot_vision
 
-RoboMaster / ROBOCON 2027 赛季「区域二」视觉系统：摄像头看蓝色场地上的 5×5×5 cm 木块，算出木块和色垫的坐标，交给决策层。
+RoboMaster / ROBOCON 2027 赛季「区域二」视觉系统
 
 - **主线（v2）**：ESP32-S3 板内 TFLM int8 推理，算完直接串口 `$CMD` 给 STM32，已上板跑通。
 - **对照（v1）**：早期在电脑上跑 YOLO 的链路，仍可运行，用于比对和兜底。
