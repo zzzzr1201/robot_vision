@@ -44,8 +44,6 @@ robot_vision/
 
 ## 3. 模型规格
 
-**模型来源（本机重训版）**：`weight/zone2_yolov8n_128_best.pt`（6,200,746 B）→ `export_int8_from_pt.py` 导出全整数 int8 → `weight/zone2_yolov8n_128_int8.tflite`（3,222,605 B）→ `pack_model.py` → `zone2_model_data.cpp`（16,717,602 B 文本）。当前 YOLOv8n 模型不含分组卷积 / `DEPTHWISE_CONV_2D`，不需要跑 `fix_depthwise.py`。仓库只保留这一套模型，完整环境与命令见第 10 节。
-
 | 项 | 值 |
 |---|---|
 | 训练数据 | `dataset/zone2_mix`（不在仓库内；1910 训练 / 470 验证） |
@@ -65,12 +63,6 @@ robot_vision/
 
 **预处理**：QVGA 320×240 RGB565 → 等比 letterbox 到 128×96，上下各补 16 行灰边（**灰值 114**，ultralytics 约定）。缩放必须用**面积平均**（等价 `cv2.INTER_AREA`，逐目标像素覆盖的源矩形取均值）。
 **后处理**：每个类别取 int8 最高分的 anchor，反量化出 `cx,cy,w,h`，再把归一化坐标映射回 320×240（横向 ×2.5；纵向先减 16 再 ×2.5），画 1 像素框：颜色常量按蓝 `0x001F`、红 `0xF800`（当前 `uint16_t` 写入会大小端翻转，见第 4 节已知问题）。
-
-**坑一（识别全失败）**：`fb->buf` 里的 RGB565 是**大端**存的，必须按字节读 `(p[0] << 8) | p[1]`。若按 `uint16_t*` 小端读，R 和 B 会互换——蓝垫被识别成红、两类都过不了阈值。判定方法：对同一帧调 `fmt2rgb888()` 取平均色当基准，只有一种读法的平均色能和它对上。
-
-**坑二（识别全失败，分数只有 0.2）**：320→128 是 2.5 倍下采样，**不能用最近邻**。最近邻跳着取样会破坏信号，实测同一帧蓝类只有 0.198；改成面积平均后同一帧跳到 **0.870**。旧代码输入 320、与原图同尺寸所以不需要缩放，这个坑只有小输入模型才会遇到。
-
----
 
 ## 4. 串口协议
 
@@ -116,23 +108,6 @@ Blue_R
 一次 `tp` ≈ 1.2 s；若判出方向，再加约 5.5 s 发指令（90+700 条 × 7 ms）。
 
 > 推理 1.06 s 偏慢：固件里 `esp_nn_depthwise_conv_s8_opt` 已链接，但**普通卷积走的是 `esp_nn_conv_s8_ansi`（纯 C）**。换 ESP_TF 2.1.2 + `build_opt.h` 的三个宏（`-DESP_NN -DCONFIG_NN_OPTIMIZED -DARCH_ESP32_S3`）理论上可压到 0.3~0.5 s。
-
-
-### 现场实测（2026-12-13，出发点朝向蓝垫）
-
-连拍 50 张的蓝类置信度统计：
-
-| 项 | 值 |
-|---|---|
-| 平均 | **0.5948** |
-| 最小 / 最大 | 0.013 / **0.923** |
-| 过 0.35 阈值 | 36 / 50（72%） |
-| 红类平均 | 0.299（最大 0.791） |
-| 判定分布 | `Blue_R` 36 次 / `None` 14 次 |
-
-分布是**双峰**：32 张 ≥0.7（集中在 0.80~0.92），12 张 <0.3（其中 5 张 0.013）。低分组推测是曝光跳变或画面被瞬间遮挡，不是模型随机性。
-
-> ⚠ 已知问题：`rect()` 写框颜色时用了 `uint16_t*`（小端），而帧缓冲是大端，导致**蓝框显示成绿色、红框显示成蓝色**。不影响识别和决策，但存进 SD 的证据图颜色是错的。修法：按字节写 `q[2i]=c>>8; q[2i+1]=c&0xFF`。
 
 ### ESP32 → 下位机（UART1，仅在 `tp` 之后）
 
@@ -206,29 +181,6 @@ Blue_R
 | `/sdcard/hb.log` | **心跳**：合并存卡，每行 `毫秒 hi*次数`（如 `123456 hi*100`），时间戳是这一批最后一条 `hi` 的 `millis()` |
 | `/sdcard/out.log` | **出站**：识别结果 + 实际发给下位机的指令，每行 `毫秒 内容`，整轮 flush 一次 |
 
-**注意**：`z*` 的编号计数器不持久化，每次上电从 0 重新开始，会覆盖同名旧图。
-
-**坑（踩过一次）**：代码里传给 `SD_MMC.open()` 的路径**不能带 `/sdcard` 前缀**。`SD_MMC` 自己会拼挂载点，写成 `/sdcard/x.jpg` 会变成 `/sdcard/sdcard/x.jpg`，`open()` 直接返回失败且**不报错**——照片曾经因此一张都没写成功，卡上只有日志（日志路径恰好没带前缀）。正确写法是 `/z00000.jpg`、`/rec.log`、`/out.log`。
-
----
-
-## 7. 编译与烧录
-
-`arduino-cli.exe` 就在 `ESP32/识别模型/` 下。
-
-```powershell
-$repo = "E:\robot_vision_repo"                   # 改成你的仓库路径
-$cli = "$repo\ESP32\识别模型\arduino-cli.exe"
-$fqbn = "esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M,PartitionScheme=custom"
-$sk = "$repo\ESP32\识别模型\zone2_detect"
-$build = "E:\robot_vision_build"
-
-& $cli compile --fqbn $fqbn --build-path $build $sk
-& $cli upload -p COM4 --fqbn $fqbn --build-path $build $sk
-```
-
-`-p` 后面换成板子枚举出来的 COM 口（原生 USB 口，`USB 串行设备 (COMx)`）；`$repo` 按自己的仓库路径改。
-`--build-path`（`$build`）放在仓库外，编译产物不会弄脏仓库（这台机器 core/库在默认目录；另一台机器需 `$env:ARDUINO_DIRECTORIES_DATA = "E:\tools\arduino-data"`）。
 
 ### STM32（源码，需自行补齐构建文件）
 
