@@ -9,7 +9,7 @@ ESP32-S3-EYE 独立完成全流程：下位机发 `tp` → 拍图做 YOLO 推理
 两个顶层目录按**烧到哪个芯片**分开：
 
 ```
-乙组算法重写/
+robot_vision/
 ├─ ESP32/   ← 烧到 ESP32 的代码
 │  ├─ 识别模型/
 │  ├─ 上位机和下位机通信/
@@ -30,7 +30,7 @@ ESP32-S3-EYE 独立完成全流程：下位机发 `tp` → 拍图做 YOLO 推理
 
 `ESP32/识别模型/zone2_detect/` 是编译目录：`zone2_detect.ino` 按顺序把三个 `.cpp` 和 `zone2_model_data.cpp` include 成一个编译单元（Arduino 只编译 sketch 目录内的文件）。
 
-`detect.py` 是**整条链路的 PC 镜像**：同一个模型、同样的 letterbox（imgsz=128、面积平均缩放、灰边 114）、同样的 `x<160` 判左右规则，用来验证板端 int8 推理的结论是否一致。
+`detect.py` 是 **PC 端单张 / 目录 / 摄像头推理脚本**：默认用 `weight/zone2_yolov8n_128_best.pt` 跑 ultralytics `predict(imgsz=128)`，按 `x<160` 判左右。它默认的 ultralytics 预处理不是固件的面积平均流程，**不能直接拿它的分数当板端 int8 分数**；加 `--parity` 时才会按固件同款 letterbox 跑同一份 `.tflite`，并列出两边分数做对照。
 
 **职责边界（重要）**：
 
@@ -57,14 +57,14 @@ ESP32-S3-EYE 独立完成全流程：下位机发 `tp` → 拍图做 YOLO 推理
 
 ## 3. 模型规格
 
-**模型来源（本机重训版）**：`weight/zone2_yolov8n_128_best.pt` → int8 导出 → `fix_depthwise.py` → `weight/zone2_yolov8n_128_int8.tflite`（3,222,605 B）→ `pack_model.py` → `zone2_model_data.cpp`。仓库只保留这一套模型，完整环境与命令见第 10 节。
+**模型来源（本机重训版）**：`weight/zone2_yolov8n_128_best.pt`（6,200,746 B）→ `export_int8_from_pt.py` 导出全整数 int8 → `weight/zone2_yolov8n_128_int8.tflite`（3,222,605 B）→ `pack_model.py` → `zone2_model_data.cpp`（16,717,602 B 文本）。当前 YOLOv8n 模型不含分组卷积 / `DEPTHWISE_CONV_2D`，不需要跑 `fix_depthwise.py`。仓库只保留这一套模型，完整环境与命令见第 10 节。
 
 | 项 | 值 |
 |---|---|
-| 训练数据 | `dataset/zone2_mix`（1910 训练 / 470 验证） |
+| 训练数据 | `dataset/zone2_mix`（不在仓库内；1910 训练 / 470 验证） |
 | 训练配置 | imgsz=128、80 epochs、batch=32、amp=False |
-| 验证集成绩 | best epoch 70：**mAP50 = 0.9946**、mAP50-95 = 0.9662、精确率 0.9895、召回 0.9939 |
-| 模型文件 | `weight/zone2_yolov8n_128_best.pt`（6,200,746 B）→ `zone2_model_data.cpp`（16.7 MB 文本） |
+| 验证集成绩 | best epoch 64（按 fitness）：**mAP50 = 0.9942**、mAP50-95 = 0.9676、精确率 0.9908、召回 0.9977 |
+| 模型文件 | `weight/zone2_yolov8n_128_best.pt`（6,200,746 B）→ `zone2_model_data.cpp`（16,717,602 B 文本） |
 
 | 项 | 值 |
 |---|---|
@@ -74,10 +74,10 @@ ESP32-S3-EYE 独立完成全流程：下位机发 `tp` → 拍图做 YOLO 推理
 | 类别 | 行 4 = 类别 0（`CH_BLUE`），行 5 = 类别 1（`CH_RED`）；`tp` 实测确认行 4 是蓝 |
 | 置信度门 | 蓝 `CONF_BLUE = 0.35`、红 `CONF_RED = 0.45`（沿用旧版实测值） |
 | arena | 实测 330 KB，给 1 MB（PSRAM） |
-| 算子 | 17 个，`MicroMutableOpResolver<17>`，逐条 `Add*` |
+| 算子 | 注册 17 种（`MicroMutableOpResolver<17>`，逐条 `Add*`）；当前模型实际用到 14 种，DepthwiseConv2D / BatchMatMul / Split 只是预留 |
 
 **预处理**：QVGA 320×240 RGB565 → 等比 letterbox 到 128×96，上下各补 16 行灰边（**灰值 114**，ultralytics 约定）。缩放必须用**面积平均**（等价 `cv2.INTER_AREA`，逐目标像素覆盖的源矩形取均值）。
-**后处理**：每个类别取 int8 最高分的 anchor，反量化出 `cx,cy,w,h`，再把归一化坐标映射回 320×240（横向 ×2.5；纵向先减 16 再 ×2.5），画 1 像素框：蓝 `0x001F`、红 `0xF800`。
+**后处理**：每个类别取 int8 最高分的 anchor，反量化出 `cx,cy,w,h`，再把归一化坐标映射回 320×240（横向 ×2.5；纵向先减 16 再 ×2.5），画 1 像素框：颜色常量按蓝 `0x001F`、红 `0xF800`（当前 `uint16_t` 写入会大小端翻转，见第 4 节已知问题）。
 
 **坑一（识别全失败）**：`fb->buf` 里的 RGB565 是**大端**存的，必须按字节读 `(p[0] << 8) | p[1]`。若按 `uint16_t*` 小端读，R 和 B 会互换——蓝垫被识别成红、两类都过不了阈值。判定方法：对同一帧调 `fmt2rgb888()` 取平均色当基准，只有一种读法的平均色能和它对上。
 
@@ -95,9 +95,9 @@ ESP32-S3-EYE 独立完成全流程：下位机发 `tp` → 拍图做 YOLO 推理
 | `hi` | 心跳：**不写 rec.log**；累计 100 条或遇到其他行时写一条 `毫秒 hi*次数` 到 `/sdcard/hb.log`（时间戳取这一批最后一条） | `OK\r\n` |
 | 其他任意行 | 追加到 `/sdcard/rec.log`，`flush()`（= STM32 运行日志 `L/R/F/S`） | `OK\r\n` |
 
-### `tp` 之后 ESP32 → PC（USB）与 `/sdcard/out.log` 的输出
+### `tp` 之后 ESP32 → PC（USB）与 `/sdcard/out.log` 的识别输出
 
-每次 `tp` 固定输出 **3 行**：两类的检测结果 + 决策。类别固定在行首，位置单位是 320×240 像素，`ok=0` 时位置给 `-1`、置信度仍给实际值。
+USB 每次有效 `tp` 固定输出 **3 行**（两类检测结果 + 决策）；`out.log` 也写这 3 行，并在真正发指令时再逐条追加发出的 `L`/`R`/`F` 行。类别固定在行首，位置单位是 320×240 像素，`ok=0` 时位置给 `-1`、置信度仍给实际值。
 
 ```
 blue cls=0 ok=1 cx=198 cy=179 w=72 h=34 conf=0.369
@@ -126,7 +126,7 @@ Blue_R
 | 写 SD 卡 | 22 ms |
 | **合计** | **1156 ms** |
 
-一次 `tp` ≈ 1.2 s；若判出方向，再加约 6.9 s 发指令（90+900 条 × 7 ms）。
+一次 `tp` ≈ 1.2 s；若判出方向，再加约 5.5 s 发指令（90+700 条 × 7 ms）。
 
 > 推理 1.06 s 偏慢：固件里 `esp_nn_depthwise_conv_s8_opt` 已链接，但**普通卷积走的是 `esp_nn_conv_s8_ansi`（纯 C）**。换 ESP_TF 2.1.2 + `build_opt.h` 的三个宏（`-DESP_NN -DCONFIG_NN_OPTIMIZED -DARCH_ESP32_S3`）理论上可压到 0.3~0.5 s。
 
@@ -151,15 +151,15 @@ Blue_R
 
 | 识别结果 | 依次发送 |
 |---|---|
-| `Blue_L` | `L\n` × `L_TIMES`（现 90） → `F\n` × `LF_TIMES`（现 900），每条间隔 `STEP_MS` = 7 ms |
-| `Blue_R` | `R\n` × `R_TIMES`（现 90） → `F\n` × `RF_TIMES`（现 900），每条间隔 7 ms |
-| `None` | 不发任何东西 |
+| `Blue_L` | `L\n` × `L_TIMES`（现 90） → `F\n` × `LF_TIMES`（现 700），每条间隔 `STEP_MS` = 7 ms |
+| `Blue_R` | `R\n` × `R_TIMES`（现 90） → `F\n` × `RF_TIMES`（现 700），每条间隔 7 ms |
+| `None` | 不发行进指令（仍回 `OK`） |
 
 另外两个方向还有：STM32 → ESP32 每 **250 ms** 的 `hi` 心跳（`tp` 后暂停，收到上面的 `OK` 才恢复）；ESP32 模式下动作变化时 STM32 回 `L/R/F/S` 运行日志。STM32 收到不认识的行一律忽略。
 
 ### ESP32 → PC（USB，仅调试）
 
-只有三种：`Blue_L` / `Blue_R` / `None`。
+每次 `tp` 固定输出 3 行：`blue cls=0 ...`、`red cls=1 ...` 和决策行 `Blue_L` / `Blue_R` / `None`；`out.log` 里每行额外带毫秒时间戳。
 
 ### PC → ESP32（USB，后门，不影响脱机运行）
 
@@ -186,9 +186,9 @@ Blue_R
       │                                            │
       │  move_side(x) → Blue_L / Blue_R / None      │
       │                                            │
-      │  Blue_L → 发 L×90 → F×900                   │
-      │  Blue_R → 发 R×90 → F×900                   │
-      │  None   → 不发                               │
+      │  Blue_L → 发 L×90 → F×700                   │
+      │  Blue_R → 发 R×90 → F×700                   │
+      │  None   → 不发行进指令（仍回 OK）             │
       │           （每条隔 7 ms，发完回 OK）          │
       └──────────────────┬─────────────────────────┘
                          │  UART1（TX=43）
@@ -205,7 +205,7 @@ Blue_R
 3. **ESP32 拍一张**：取帧 → letterbox → 推理 → 双类解码 → 画框 → `fmt2jpg` → 存图（约 10 KB/张，quality 80）。耗时约 1–2 秒。
 4. **判左右**：`move_side(zone2_run())`。
 5. **发指令**：`Blue_L` 先发 `L_TIMES` 个 `L` 再发 `LF_TIMES` 个 `F`；`Blue_R` 同理用 `R`；`None` 不发。每条间隔 7 ms；整轮结束后回 `OK`，STM32 恢复心跳。
-6. **调试输出**：同时往 USB 打一行结果（不接电脑也无妨）。
+6. **调试输出**：同时往 USB 打三行结果（蓝、红、决策；不接电脑也无妨）。
 7. 下位机执行完动作，再按 KEY2 发下一个 `tp`。
 
 ---
@@ -230,21 +230,23 @@ Blue_R
 `arduino-cli.exe` 就在 `ESP32/识别模型/` 下。
 
 ```powershell
-$cli = "D:\乙组算法重写\ESP32\识别模型\arduino-cli.exe"
+$repo = "E:\robot_vision_repo"                   # 改成你的仓库路径
+$cli = "$repo\ESP32\识别模型\arduino-cli.exe"
 $fqbn = "esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M,PartitionScheme=custom"
-$sk = "D:\乙组算法重写\ESP32\识别模型\zone2_detect"
+$sk = "$repo\ESP32\识别模型\zone2_detect"
+$build = "E:\robot_vision_build"
 
-& $cli compile --fqbn $fqbn $sk
-& $cli upload -p COM4 --fqbn $fqbn $sk
+& $cli compile --fqbn $fqbn --build-path $build $sk
+& $cli upload -p COM4 --fqbn $fqbn --build-path $build $sk
 ```
 
-`-p` 后面换成板子枚举出来的 COM 口（原生 USB 口，`USB 串行设备 (COMx)`）。
-`--build-path` 放在仓库外，编译产物不会弄脏仓库（这台机器 core/库在默认目录；另一台机器需 `$env:ARDUINO_DIRECTORIES_DATA = "E:\tools\arduino-data"`）。
+`-p` 后面换成板子枚举出来的 COM 口（原生 USB 口，`USB 串行设备 (COMx)`）；`$repo` 按自己的仓库路径改。
+`--build-path`（`$build`）放在仓库外，编译产物不会弄脏仓库（这台机器 core/库在默认目录；另一台机器需 `$env:ARDUINO_DIRECTORIES_DATA = "E:\tools\arduino-data"`）。
 
-### STM32（本机无 Keil，用 arm-none-eabi-gcc）
+### STM32（源码，需自行补齐构建文件）
 
+- 仓库只包含 `STM32/Core/{Inc,Src}` 和 `STM32/END`，**不含 startup 文件、链接脚本、HAL Drivers 和 Makefile**；编译前需从参考仓库 `robocon/work` 补齐（HAL 驱动放工作区 `refrepo/`，不进本仓库）。
 - 工具链：`Arm.GnuArmEmbeddedToolchain` 14.2（`winget install Arm.GnuArmEmbeddedToolchain`）
-- HAL 驱动来自参考仓库 `robocon/work/Drivers`（放工作区 `refrepo/`，不进本仓库）
 - 构建产物在工作区 `stm32build/`：`firmware.bin` / `firmware.hex` / `firmware.elf`
 - 烧录走串口 bootloader：**BOOT0=1 复位**，CH340 TX→PA10、RX→PA9（115200 8N1）
 
@@ -262,7 +264,7 @@ STM32 一套程序两种模式，由**遥控 SWF 拨杆（SBUS CH10）**决定�
 
 | SWF（CH10） | 模式 | 行为 |
 |---|---|---|
-| −100（默认，值 < 992） | 遥控模式 | 摇杆 / SWC（CH7 舵机）控制底盘，`control.c` 原逻辑；KEY2 无效 |
+| −100（默认，值 ≤ 992） | 遥控模式 | 摇杆 / SWC（CH7 舵机）控制底盘，`control.c` 原逻辑；KEY2 无效 |
 | +100（值 > 992） | ESP32 模式 | 遥控摇杆忽略；底盘只听 ESP32 的 `L/R/F`；舵机停止响应 |
 
 - 模式切换需**连续 3 帧**确认；上电默认遥控，SWF 已在 +100 时约 3 帧后进 ESP32 模式。
@@ -294,8 +296,8 @@ SBUS 是**反相信号**，STM32F103 没有硬件反相，PA10 前面需要反�
 字节 24     : 0x00 帧尾
 ```
 
-- **CH12（KEY2）**：位偏移 `11×11 = 121`，以 **1024** 为界判断按下；**仅 ESP32 模式下**按下时产生一次 `tp` 事件。
-- **CH10（SWF）**：以 **992** 为界判断模式（见上）。
+- **CH12（KEY2）**：位偏移 `11×11 = 121`，值 **> 1024** 判按下；**仅 ESP32 模式下**按下时产生一次 `tp` 事件。
+- **CH10（SWF）**：值 **> 992** 判 ESP32 模式（见上）。
 
 ### 心跳与 tp
 
@@ -361,17 +363,41 @@ while (1)
 
 训练和模型转换成 `.tflite` 在**电脑**上做（赛规允许），板端只跑转换后的 int8 模型。
 
-### 10.1 版本（实测环境，**不要换**）
+### 10.1 版本（本机实测环境，生成仓库模型时使用）
 
 | 件 | 版本 |
 |---|---|
-| Python | 3.12.10（`D:\robot_vision\.venv`） |
-| torch / torchvision | 2.7.1+cu126 / 0.22.1+cu126 |
-| ultralytics | **8.4.82** |
-| tensorflow / tf_keras | 2.21.0 / 2.21.0 |
-| onnx / onnx2tf | 1.23.2 / 1.28.8 |
-| onnxruntime / ai-edge-litert | 1.32.0 / 2.4.0 |
-| numpy / opencv-python | 2.5.5 / 5.1.0.95 |
-| flatbuffers / pyserial | 25.12.19 / 3.5 |
+| Python | 3.11.15（`E:\robot_vision\.venv`） |
+| torch / torchvision | 2.12.1+cpu / 0.27.1+cpu |
+| ultralytics | **8.4.78** |
+| tensorflow / tf_keras | 2.19.1 / 2.19.0 |
+| onnx / onnx2tf | 1.22.0 / 1.28.8 |
+| onnxruntime / ai-edge-litert | 1.32.0 / 2.4.1 |
+| numpy / opencv-python | 2.1.3 / 4.13.0.92 |
+| flatbuffers / pyserial | 26.12.11 / 3.5 |
 
-⭐ **这几个版本钉死是有原因的**：`ultralytics 8.4.82` + `tensorflow 2.21.0` + `onnx2tf 1.28.8` 这一组才能产出 `*_full_integer_quant.tflite`（全整数 int8）。换版本经常只产出 `dynamic_range_quant`（int8 权重 + float 激活），**TFLM 直接拒收**，表现为板子启动即 abort 重启。
+⭐ **导出 int8 时注意**：要确认产出的是 `*_full_integer_quant.tflite`（全整数 int8，输入输出都是 int8）。如果只拿到 `dynamic_range_quant`（int8 权重 + float 激活），**TFLM 会拒收**，表现为板子启动即 abort 重启。仓库这份模型实测输入 `[1, 128, 128, 3] int8`、输出 `[1, 6, 336] int8`。
+
+### 10.2 当前模型（zone2_yolov8n_128）的生成命令
+
+当前权重来自 `zone2_v8n128`（`dataset/zone2_mix`，imgsz=128、80 epochs、batch=32、amp=False），best checkpoint 存在 `weight/zone2_yolov8n_128_best.pt`。需要从 `.pt` 重导或重新打包时，在仓库根目录执行：
+
+```powershell
+$repo = "E:\robot_vision_repo"                              # 改成你的仓库路径
+$data = "E:\robot_vision\dataset\zone2_mix\data.yaml"      # 训练数据不在仓库里，改成自己的路径
+$py   = "E:\robot_vision\.venv\Scripts\python.exe"
+$w    = "$repo\ESP32\识别模型\weight"
+
+# 从 .pt 导出全整数 int8
+& $py "$w\训练与导出\export_int8_from_pt.py" `
+    --pt "$w\zone2_yolov8n_128_best.pt" `
+    --data $data --imgsz 128 `
+    --out "$w\zone2_yolov8n_128_int8.tflite"
+
+# 打包成 C 数组（默认输出到 ..\zone2_model_data.cpp / .h）
+& $py "$w\训练与导出\pack_model.py" --model "$w\zone2_yolov8n_128_int8.tflite"
+```
+
+- 当前 YOLOv8n 模型不含分组卷积 / `DEPTHWISE_CONV_2D`，**不需要**跑 `fix_depthwise.py`（它是给 `train_lit.py` 的 yolo11 模型用的）。
+- 仓库里的 `weight/训练与导出/train_lit.py` 是早先 `zone2_lit` + yolo11n 的训练脚本（默认合并 `zone2_lit_synth` + `zone2_lit_real_aug`，yolo11n 起点、40 epochs、batch=8）；不是生成当前 `zone2_yolov8n_128` 用的配置，不要误当成本模型的复现命令。
+- 重新打包后必须重新编译烧录，模型是编译期嵌进固件的。
