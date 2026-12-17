@@ -28,19 +28,6 @@ robot_vision/
 | `STM32/Core/` | `Inc/` + `Src/` | — | STM32 | 参考仓库 `robocon/work/Core` 的固件源码 + 双模式改动（`control.c`：CH10 模式切换 / CH12 KEY2；`main.c` 主循环；`sbus.c` SBUS 解析） |
 | `STM32/END/` | `Chassis_Command.c/.h` | — | STM32 | ESP32 链路：心跳 `hi`、`tp`、`L/R/F` 指令、运行日志 `L/R/F/S` |
 
-`ESP32/识别模型/zone2_detect/` 是编译目录：`zone2_detect.ino` 按顺序把三个 `.cpp` 和 `zone2_model_data.cpp` include 成一个编译单元（Arduino 只编译 sketch 目录内的文件）。
-
-`detect.py` 是 **PC 端单张 / 目录 / 摄像头推理脚本**：默认用 `weight/zone2_yolov8n_128_best.pt` 跑 ultralytics `predict(imgsz=128)`，按 `x<160` 判左右。它默认的 ultralytics 预处理不是固件的面积平均流程，**不能直接拿它的分数当板端 int8 分数**；加 `--parity` 时才会按固件同款 letterbox 跑同一份 `.tflite`，并列出两边分数做对照。
-
-**职责边界（重要）**：
-
-- `zone2_detect.cpp` 报告蓝框中心的 x 坐标（`-1` = 没看到蓝区）。
-- `Move.cpp` 拿到 x，判 `x < 160` 记 `Blue_L`，否则 `Blue_R`，`-1` 返回 `None`。
-- `Evidence_Save.cpp` 按结果发指令字。
-- 三个文件都在 ESP32 上，决策不经过 PC。
-
----
-
 ## 2. 硬件与引脚
 
 | 用途 | 引脚 / 参数 |
