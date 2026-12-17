@@ -1,0 +1,5 @@
+# 16MB flash 的分区表：内置方案 app 最大 3MB，装不下 2.76MB 模型 + 代码，所以 app0 给到 5MB。
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xe000,   0x2000
+app0,     app,  ota_0,    0x10000,  0x500000
