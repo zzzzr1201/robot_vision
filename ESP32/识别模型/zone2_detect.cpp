@@ -98,11 +98,18 @@ static void find(const int8_t* o, int row, const TfLiteTensor* t, float thr, Box
   b.y1 = (int)(((cy + bh / 2) * IN - PAD) * (float)H / (IN - 2 * PAD));
 }
 
-static void rect(uint16_t* p, const Box& b, uint16_t c) {
+// 帧缓冲 RGB565 是大端存放：写框时必须按字节写高字节在前，
+// 直接写 uint16_t* 会被 fmt2jpg 的大端解析读成错颜色（蓝框变绿）。
+static void rect(uint8_t* p, const Box& b, uint16_t c) {
   int x0 = b.x0 < 0 ? 0 : b.x0, y0 = b.y0 < 0 ? 0 : b.y0;
   int x1 = b.x1 > W - 1 ? W - 1 : b.x1, y1 = b.y1 > H - 1 ? H - 1 : b.y1;
-  for (int x = x0; x <= x1; x++) { p[y0 * W + x] = c; p[y1 * W + x] = c; }
-  for (int y = y0; y <= y1; y++) { p[y * W + x0] = c; p[y * W + x1] = c; }
+  auto put = [&](int x, int y) {
+    uint8_t* q = p + ((size_t)y * W + x) * 2;
+    q[0] = (uint8_t)(c >> 8);
+    q[1] = (uint8_t)(c & 0xFF);
+  };
+  for (int x = x0; x <= x1; x++) { put(x, y0); put(x, y1); }
+  for (int y = y0; y <= y1; y++) { put(x0, y); put(x1, y); }
 }
 
 void zone2_init() {
@@ -137,7 +144,7 @@ int zone2_run() {
   find(out->data.int8, CH_BLUE, out, CONF_BLUE, g_blue);
   find(out->data.int8, CH_RED, out, CONF_RED, g_red);
 
-  uint16_t* img = (uint16_t*)fb->buf;
+  uint8_t* img = (uint8_t*)fb->buf;
   if (g_blue.ok) rect(img, g_blue, 0x001F);    // 蓝框
   if (g_red.ok)  rect(img, g_red, 0xF800);     // 红框
 
