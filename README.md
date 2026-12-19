@@ -113,8 +113,8 @@ Blue_R
 
 | 识别结果 | 依次发送 |
 |---|---|
-| `Blue_L` | `L\n` × `L_TIMES`（现 90） → `F\n` × `LF_TIMES`（现 700），每条间隔 `STEP_MS` = 7 ms |
-| `Blue_R` | `R\n` × `R_TIMES`（现 90） → `F\n` × `RF_TIMES`（现 700），每条间隔 7 ms |
+| `Blue_L` | `L\n` × `L_TIMES` → `F\n` × `LF_TIMES`，每条间隔 `STEP_MS` = 7 ms |
+| `Blue_R` | `R\n` × `R_TIMES` → `F\n` × `RF_TIMES`，每条间隔 7 ms |
 | `None` | 不发行进指令（仍回 `OK`） |
 
 另外两个方向还有：STM32 → ESP32 每 **250 ms** 的 `hi` 心跳（`tp` 后暂停，收到上面的 `OK` 才恢复）；ESP32 模式下动作变化时 STM32 回 `L/R/F/S` 运行日志。STM32 收到不认识的行一律忽略。
