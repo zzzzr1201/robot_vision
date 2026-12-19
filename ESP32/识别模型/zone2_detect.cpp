@@ -2,6 +2,7 @@
 // 模型实测：输入 int8 [1,128,128,3]，输出 int8 [1,6,336]，6 行 = cx,cy,w,h,c0,c1
 // 预处理/阈值对齐旧版实测参数：RGB565 大端、letterbox 灰边 114、蓝 0.35 / 红 0.45
 #include <Arduino.h>
+#include <string.h>
 #include <math.h>
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
@@ -98,18 +99,79 @@ static void find(const int8_t* o, int row, const TfLiteTensor* t, float thr, Box
   b.y1 = (int)(((cy + bh / 2) * IN - PAD) * (float)H / (IN - 2 * PAD));
 }
 
-// 帧缓冲 RGB565 是大端存放：写框时必须按字节写高字节在前，
+// 帧缓冲 RGB565 是大端存放：写像素时必须按字节写高字节在前，
 // 直接写 uint16_t* 会被 fmt2jpg 的大端解析读成错颜色（蓝框变绿）。
+static void putpx(uint8_t* p, int x, int y, uint16_t c) {
+  if ((unsigned)x >= W || (unsigned)y >= H) return;
+  uint8_t* q = p + ((size_t)y * W + x) * 2;
+  q[0] = (uint8_t)(c >> 8);
+  q[1] = (uint8_t)(c & 0xFF);
+}
+
 static void rect(uint8_t* p, const Box& b, uint16_t c) {
   int x0 = b.x0 < 0 ? 0 : b.x0, y0 = b.y0 < 0 ? 0 : b.y0;
   int x1 = b.x1 > W - 1 ? W - 1 : b.x1, y1 = b.y1 > H - 1 ? H - 1 : b.y1;
-  auto put = [&](int x, int y) {
-    uint8_t* q = p + ((size_t)y * W + x) * 2;
-    q[0] = (uint8_t)(c >> 8);
-    q[1] = (uint8_t)(c & 0xFF);
-  };
-  for (int x = x0; x <= x1; x++) { put(x, y0); put(x, y1); }
-  for (int y = y0; y <= y1; y++) { put(x0, y); put(x1, y); }
+  for (int x = x0; x <= x1; x++) { putpx(p, x, y0, c); putpx(p, x, y1, c); }
+  for (int y = y0; y <= y1; y++) { putpx(p, x0, y, c); putpx(p, x1, y, c); }
+}
+
+// 5×7 点阵字模，行内 bit4~bit0 从左到右
+static const uint8_t* glyph(char c) {
+  static const uint8_t sp[7] = {0,0,0,0,0,0,0};
+  static const uint8_t dot[7] = {0,0,0,0,0,0x0C,0x0C};
+  static const uint8_t d0[7] = {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E};
+  static const uint8_t d1[7] = {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E};
+  static const uint8_t d2[7] = {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F};
+  static const uint8_t d3[7] = {0x0E,0x11,0x01,0x06,0x01,0x11,0x0E};
+  static const uint8_t d4[7] = {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02};
+  static const uint8_t d5[7] = {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E};
+  static const uint8_t d6[7] = {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E};
+  static const uint8_t d7[7] = {0x1F,0x01,0x02,0x04,0x08,0x08,0x08};
+  static const uint8_t d8[7] = {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E};
+  static const uint8_t d9[7] = {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C};
+  static const uint8_t cB[7] = {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E};
+  static const uint8_t cL[7] = {0x10,0x10,0x10,0x10,0x10,0x10,0x1F};
+  static const uint8_t cU[7] = {0x11,0x11,0x11,0x11,0x11,0x11,0x0E};
+  static const uint8_t cE[7] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F};
+  static const uint8_t cR[7] = {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11};
+  static const uint8_t cD[7] = {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E};
+  switch (c) {
+    case '0': return d0; case '1': return d1; case '2': return d2;
+    case '3': return d3; case '4': return d4; case '5': return d5;
+    case '6': return d6; case '7': return d7; case '8': return d8;
+    case '9': return d9; case '.': return dot; case 'B': return cB;
+    case 'L': return cL; case 'U': return cU; case 'E': return cE;
+    case 'R': return cR; case 'D': return cD;
+    default: return sp;
+  }
+}
+
+static void text(uint8_t* p, int x, int y, const char* s, uint16_t fg, uint16_t bg) {
+  const int sc = 2, cw = 6 * sc, gh = 7 * sc, n = (int)strlen(s);
+  for (int yy = y - 1; yy <= y + gh; yy++)
+    for (int xx = x - 1; xx <= x + n * cw; xx++) putpx(p, xx, yy, bg);
+  for (int i = 0; i < n; i++) {
+    const uint8_t* g = glyph(s[i]);
+    for (int r = 0; r < 7; r++)
+      for (int col = 0; col < 5; col++)
+        if (g[r] & (0x10 >> col))
+          for (int dy = 0; dy < sc; dy++)
+            for (int dx = 0; dx < sc; dx++)
+              putpx(p, x + i * cw + col * sc + dx, y + r * sc + dy, fg);
+  }
+}
+
+static void label(uint8_t* p, const Box& b, const char* name, uint16_t c) {
+  char s[16];
+  snprintf(s, sizeof s, "%s %.2f", name, b.conf);
+  int tw = (int)strlen(s) * 12;
+  int x = b.x0;
+  if (x + tw > W - 1) x = W - 1 - tw;
+  if (x < 0) x = 0;
+  int y = b.y0 - 16;
+  if (y < 0) y = b.y0 + 2;
+  if (y + 14 > H - 1) y = H - 15;
+  text(p, x, y, s, c, 0x0000);
 }
 
 void zone2_init() {
@@ -145,8 +207,8 @@ int zone2_run() {
   find(out->data.int8, CH_RED, out, CONF_RED, g_red);
 
   uint8_t* img = (uint8_t*)fb->buf;
-  if (g_blue.ok) rect(img, g_blue, 0x001F);    // 蓝框
-  if (g_red.ok)  rect(img, g_red, 0xF800);     // 红框
+  if (g_blue.ok) { rect(img, g_blue, 0x001F); label(img, g_blue, "BLUE", 0x001F); }  // 蓝框 + 标签
+  if (g_red.ok)  { rect(img, g_red, 0xF800);  label(img, g_red, "RED", 0xF800); }   // 红框 + 标签
 
   uint8_t* jpg = nullptr;
   size_t jlen = 0;
