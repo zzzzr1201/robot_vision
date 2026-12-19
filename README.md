@@ -48,8 +48,7 @@ robot_vision/
 |---|---|
 | 训练数据 | `dataset/zone2_mix`（不在仓库内；1910 训练 / 470 验证） |
 | 训练配置 | imgsz=128、80 epochs、batch=32、amp=False |
-| 验证集成绩 | best epoch 64（按 fitness）：**mAP50 = 0.9942**、mAP50-95 = 0.9676、精确率 0.9908、召回 0.9977 |
-| 模型文件 | `weight/zone2_yolov8n_128_best.pt`（6,200,746 B）→ `zone2_model_data.cpp`（16,717,602 B 文本） |
+| 模型文件 | `weight/zone2_yolov8n_128_best.pt`（6,200,746 B）→ `zone2_model_data.cpp`（16,919,024 B 文本） |
 
 | 项 | 值 |
 |---|---|
@@ -95,20 +94,6 @@ Blue_R
 
 `out.log` 里额外每行带毫秒时间戳，USB 上不带。
 
-### 单张耗时（实测）
-
-| 阶段 | 耗时 |
-|---|---|
-| 取帧 | 0 ms（相机持续出帧） |
-| **推理（TFLM int8）** | **1057 ms**（91%） |
-| JPEG 编码 | 76 ms |
-| 写 SD 卡 | 22 ms |
-| **合计** | **1156 ms** |
-
-一次 `tp` ≈ 1.2 s；若判出方向，再加约 5.5 s 发指令（90+700 条 × 7 ms）。
-
-> 推理 1.06 s 偏慢：固件里 `esp_nn_depthwise_conv_s8_opt` 已链接，但**普通卷积走的是 `esp_nn_conv_s8_ansi`（纯 C）**。换 ESP_TF 2.1.2 + `build_opt.h` 的三个宏（`-DESP_NN -DCONFIG_NN_OPTIMIZED -DARCH_ESP32_S3`）理论上可压到 0.3~0.5 s。
-
 ### ESP32 → 下位机（UART1，仅在 `tp` 之后）
 
 | 识别结果 | 依次发送 |
@@ -148,8 +133,8 @@ Blue_R
       │                                            │
       │  move_side(x) → Blue_L / Blue_R / None      │
       │                                            │
-      │  Blue_L → 发 L×90 → F×700                   │
-      │  Blue_R → 发 R×90 → F×700                   │
+      │  Blue_L → 发 L×45 → F×270                   │
+      │  Blue_R → 发 R×45 → F×270                   │
       │  None   → 不发行进指令（仍回 OK）             │
       │           （每条隔 7 ms，发完回 OK）          │
       └──────────────────┬─────────────────────────┘
@@ -337,6 +322,13 @@ $w    = "$repo\ESP32\识别模型\weight"
 & $py "$w\训练与导出\pack_model.py" --model "$w\zone2_yolov8n_128_int8.tflite"
 ```
 
-- 当前 YOLOv8n 模型不含分组卷积 / `DEPTHWISE_CONV_2D`，**不需要**跑 `fix_depthwise.py`（它是给 `train_lit.py` 的 yolo11 模型用的）。
-- 仓库里的 `weight/训练与导出/train_lit.py` 是早先 `zone2_lit` + yolo11n 的训练脚本（默认合并 `zone2_lit_synth` + `zone2_lit_real_aug`，yolo11n 起点、40 epochs、batch=8）；不是生成当前 `zone2_yolov8n_128` 用的配置，不要误当成本模型的复现命令。
+- 当前 YOLOv8n 模型不含分组卷积 / `DEPTHWISE_CONV_2D`，不需要再修 depthwise 算子。
+- 当前模型的训练脚本放在 `weight/训练与导出/`：`train.py` 是入口，`train_yolov8_board.py` 负责训练、导出 int8 并校验板端布局。数据集 `zone2_mix` 和预训练权重不在仓库里，运行时用 `--data`/`--base` 指向本机路径：
+
+```powershell
+& $py "$w\训练与导出\train.py" `
+    --data $data --base E:\robot_vision\yolo_debt\weights\yolov8n_hf.pt `
+    --epochs 80 --tag v8n128
+```
+
 - 重新打包后必须重新编译烧录，模型是编译期嵌进固件的。
